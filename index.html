@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0e1117">
+<title>Fichajes</title>
+<style>
+:root{--bg:#0e1117;--panel:#171c25;--panel2:#202735;--line:#30394a;--text:#f1f4f8;--muted:#9ba7b8;--accent:#8b9cff;--green:#57d6a0;--red:#ff7f8e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:620px;margin:auto;padding:20px 14px 60px}h1{font-size:26px;margin:0 0 5px}p{margin:0;color:var(--muted)}
+button{border:1px solid var(--line);border-radius:11px;background:var(--panel2);color:var(--text);padding:12px 14px;font:inherit;font-weight:650;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#101522}button.danger{color:var(--red)}button.small{padding:7px 10px;font-size:13px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:15px;margin:14px 0}.panel h2{font-size:17px;margin:0 0 12px}
+.row{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
+.row .name{font-weight:650}.row .name small{display:block;color:var(--muted);font-weight:400;font-size:12px}
+input{background:#10151d;border:1px solid var(--line);border-radius:9px;padding:10px;color:var(--text);font:inherit;font-size:17px;width:106px}
+input[type=number]{width:70px;padding:8px}
+.row button{min-width:88px}.row.done button.fichar{display:none}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stat{background:var(--panel2);border-radius:12px;padding:13px}.stat span{color:var(--muted);font-size:12px}.stat strong{display:block;font-size:21px;margin-top:3px}
+.exit{background:var(--panel2);border:1px solid var(--green);border-radius:14px;padding:16px;text-align:center;margin-bottom:10px}
+.exit span{color:var(--muted);font-size:13px}.exit strong{display:block;font-size:40px;color:var(--green);margin:4px 0}.exit small{color:var(--text);font-size:14px}
+.hist{display:grid;grid-template-columns:1fr auto auto;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:14px}.hist:first-of-type{border-top:0}
+.pos{color:var(--green)}.neg{color:var(--red)}.muted{font-size:12px;color:var(--muted)}
+.set{display:flex;align-items:center;gap:10px;justify-content:space-between}
+</style>
+</head>
+<body><main>
+<h1>⏰ Fichajes</h1>
+<p id="today"></p>
+
+<section class="panel">
+<h2>Hoy</h2>
+<div id="rows"></div>
+</section>
+
+<div id="exitBox"></div>
+
+<section class="panel">
+<h2>Resumen del día</h2>
+<div class="stats">
+<div class="stat"><span>Rato de comer</span><strong id="lunch">—</strong></div>
+<div class="stat"><span id="workedLabel">Jornada trabajada</span><strong id="worked">—</strong></div>
+</div>
+<p class="muted" style="margin-top:10px">La jornada trabajada no cuenta el rato de comer. Para el dato de “tiempo total en el trabajo” mira la línea de abajo.</p>
+<p class="muted" id="presence" style="margin-top:6px"></p>
+</section>
+
+<section class="panel">
+<div class="set"><label for="goal">Horas de jornada</label><input id="goal" type="number" min="1" max="12" step="0.25"></div>
+</section>
+
+<section class="panel">
+<h2>Días anteriores</h2>
+<div id="hist"></div>
+<div style="margin-top:14px"><button class="small danger" id="clearToday">Borrar los fichajes de hoy</button></div>
+</section>
+</main>
+<script>
+const KEY="fichajes-v1";
+const STEPS=["Entrada","Salida a comer","Vuelta de comer","Salida"];
+const $=id=>document.getElementById(id);
+let store={days:{},goal:8};
+try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s)store=Object.assign(store,s)}catch(e){}
+const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}};
+
+const pad=n=>String(n).padStart(2,"0");
+const dayKey=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
+const nowHM=()=>{const d=new Date();return `${pad(d.getHours())}:${pad(d.getMinutes())}`};
+const toMin=t=>{const [h,m]=t.split(":").map(Number);return h*60+m};
+const toHM=m=>{m=((Math.round(m)%1440)+1440)%1440;return `${pad(Math.floor(m/60))}:${pad(m%60)}`};
+const dur=m=>{m=Math.round(Math.abs(m));return m>=60?`${Math.floor(m/60)} h ${pad(m%60)} min`:`${m} min`};
+let currentKey=dayKey();
+const getDay=()=>store.days[currentKey]||(store.days[currentKey]=["","","",""]);
+
+function stamp(i){getDay()[i]=nowHM();persist();render()}
+
+function calc(t){
+ const now=toMin(nowHM());const [a,b,c,d]=t.map(x=>x?toMin(x):null);
+ const r={lunch:null,worked:null,complete:false,exit:null,presence:null};
+ if(b!=null&&c!=null&&c>=b)r.lunch=c-b;
+ // minutos trabajados: tramo de mañana + tramo de tarde (el abierto cuenta hasta ahora)
+ let w=0,any=false;
+ if(a!=null){const end=b!=null?b:(d!=null?d:now);if(end>=a){w+=end-a;any=true}}
+ if(c!=null){const end=d!=null?d:now;if(end>=c){w+=end-c;any=true}}
+ if(any)r.worked=w;
+ r.complete=a!=null&&b!=null&&c!=null&&d!=null;
+ if(a!=null&&d!=null&&d>=a)r.presence=d-a;
+ if(a!=null&&b!=null&&c!=null&&d==null){
+  const morning=b-a;r.exit=c+store.goal*60-morning;r.remaining=r.exit-now;
+ }
+ return r;
+}
+
+function render(){
+ const t=getDay();
+ $("today").textContent=new Date().toLocaleDateString("es-ES",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+ const firstEmpty=t.findIndex(x=>!x);
+ $("rows").innerHTML="";
+ STEPS.forEach((name,i)=>{
+  const row=document.createElement("div");row.className="row"+(t[i]?" done":"");
+  const n=document.createElement("div");n.className="name";n.textContent=name;
+  const inp=document.createElement("input");inp.type="time";inp.value=t[i];inp.setAttribute("aria-label",name);
+  inp.onchange=()=>{t[i]=inp.value;persist();render()};
+  const btn=document.createElement("button");btn.className="fichar"+(i===firstEmpty?" primary":"");btn.textContent="Fichar";btn.onclick=()=>stamp(i);
+  row.append(n,inp,btn);
+  if(t[i]){const x=document.createElement("button");x.className="small danger";x.textContent="×";x.title="Borrar este fichaje";x.style.minWidth="0";x.onclick=()=>{t[i]="";persist();render()};row.append(x);row.style.gridTemplateColumns="1fr auto auto"}
+  $("rows").append(row);
+ });
+ refresh();
+ renderHist();
+}
+
+function refresh(){
+ const t=getDay(),r=calc(t);
+ $("lunch").textContent=r.lunch!=null?dur(r.lunch):"—";
+ $("workedLabel").textContent=r.complete?"Jornada trabajada":"Trabajado hasta ahora";
+ $("worked").textContent=r.worked!=null?dur(r.worked):"—";
+ $("presence").textContent=r.presence!=null?`Tiempo total en el trabajo (con la comida): ${dur(r.presence)}`:"";
+ const box=$("exitBox");
+ if(r.exit!=null){
+  const rem=r.remaining;
+  box.innerHTML=`<div class="exit"><span>Para llegar a ${store.goal} h, ficha la salida a las</span><strong>${toHM(r.exit)}</strong><small>${rem>0?`Te quedan ${dur(rem)}`:`Ya has completado la jornada hace ${dur(rem)}`}</small></div>`;
+ }else box.innerHTML="";
+}
+
+function renderHist(){
+ const keys=Object.keys(store.days).filter(k=>k!==currentKey).sort().reverse().slice(0,14);
+ const rows=keys.map(k=>({k,r:calc(store.days[k])})).filter(x=>x.r.complete);
+ const box=$("hist");
+ if(!rows.length){box.innerHTML='<p class="muted">Aquí aparecerán los días con los cuatro fichajes.</p>';return}
+ box.innerHTML=rows.map(({k,r})=>{
+  const diff=r.worked-store.goal*60;
+  const date=new Date(k+"T12:00").toLocaleDateString("es-ES",{weekday:"short",day:"numeric",month:"short"});
+  return `<div class="hist"><span>${date}</span><span>${dur(r.worked)}</span><span class="${diff>=0?"pos":"neg"}">${diff>=0?"+":"−"}${dur(diff)}</span></div>`;
+ }).join("");
+}
+
+$("goal").value=store.goal;
+$("goal").onchange=()=>{const v=parseFloat($("goal").value);if(v>0&&v<=12){store.goal=v;persist();render()}else $("goal").value=store.goal};
+$("clearToday").onclick=()=>{if(confirm("¿Borrar los fichajes de hoy?")){store.days[currentKey]=["","","",""];persist();render()}};
+// Cada 30 s: actualiza el contador y detecta si ha cambiado el día
+setInterval(()=>{if(dayKey()!==currentKey){currentKey=dayKey();render()}else refresh()},30000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){currentKey=dayKey();render()}});
+render();
+</script>
+</body></html>
